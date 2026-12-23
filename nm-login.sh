@@ -1,11 +1,15 @@
 #!/bin/bash
-# Step 1 of the agy sign-in. Prints the Google URL, then waits for the code.
+# Starts the agy sign-in detached and prints the URL.
+# Files: /content/agy.log (output), /content/agcode (stdin feed for the code).
 cd /content || exit 1
-export PATH=$HOME/.local/bin:$PATH
+export PATH=/usr/local/bin:$HOME/.local/bin:$PATH
+pkill -f "agy login" 2>/dev/null
 rm -f agcode agy.log
 touch agcode
 setsid bash -c 'agy login --no-browser < <(tail -f /content/agcode)' > /content/agy.log 2>&1 &
-sleep 7
-echo "=== open this URL in a browser, approve, then copy the code it shows ==="
+sleep 15
+echo "=== process (must show a line) ==="
+ps -ef | grep "[a]gy login" | head -2
+echo "=== log (URL is here) ==="
 cat /content/agy.log
-echo "=== then run nm-code.sh with the code ==="
+echo "=== end ==="
