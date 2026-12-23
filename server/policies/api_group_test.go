@@ -721,6 +721,31 @@ func TestGoodUpdateSurvivesRejectedRemoval(t *testing.T) {
 	}
 }
 
+// A registered relationship definition that writes the projection must be
+// refused before identification runs, not only when it is already saved in the
+// design: identification is how such a relationship would enter a design in the
+// first place (meshery/meshery#26177).
+func TestRegisteredDefinitionWritingProjectionIsNotIdentified(t *testing.T) {
+	src, dst := asoComponents(t)
+	// The mutator value equals the target's projected group, so identification
+	// would succeed if the definition were allowed through.
+	src.Configuration["metadata"] = map[string]interface{}{"name": "alertsmanagement.azure.com"}
+	rel := rejectedProjectionRelationship(t, src, dst)
+
+	design := pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "aso-registered-definition",
+		Components:    []*component.ComponentDefinition{src, dst},
+	}
+	resp, err := testEngine(t).EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{rel})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+	if len(resp.Design.Relationships) != 0 {
+		t.Errorf("registered definition that writes the projection was identified into the design: %d relationships", len(resp.Design.Relationships))
+	}
+}
+
 // The envelope-level guard stops a direct write at the projected path even when
 // it bypasses the action boundary, which is what checkEnvelopeHolds alone cannot
 // do because the trial patch reads back through the same projection.

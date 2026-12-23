@@ -81,6 +81,14 @@ func (e *GoEngine) EvaluateDesign(
 	modelsInDesign := getModelsInDesign(&design)
 	relsInScope := filterRelationshipsInScope(registeredRelationships, modelsInDesign, &design)
 
+	// Refuse a registered definition that writes the read-only projection before
+	// identification runs, so such a relationship can never enter a design by
+	// being identified into it (meshery/meshery#26177).
+	relsInScope, projectionErrs := rejectRelationshipsWritingProjection(relsInScope)
+	for _, err := range projectionErrs {
+		e.log.Warnf("relationship definition rejected: %v", err)
+	}
+
 	e.log.Info("models in design: ", len(modelsInDesign), ", registered rels: ", len(registeredRelationships), ", rels in scope: ", len(relsInScope))
 
 	resultDesign, allActions, err := e.evaluate(ctx, &design, relsInScope)
