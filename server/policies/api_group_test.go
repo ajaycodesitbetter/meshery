@@ -730,19 +730,59 @@ func TestRegisteredDefinitionWritingProjectionIsNotIdentified(t *testing.T) {
 	// The mutator value equals the target's projected group, so identification
 	// would succeed if the definition were allowed through.
 	src.Configuration["metadata"] = map[string]interface{}{"name": "alertsmanagement.azure.com"}
-	rel := rejectedProjectionRelationship(t, src, dst)
+	forbidden := rejectedProjectionRelationship(t, src, dst)
+
+	// Positive control: a valid definition over the same components that must
+	// still be identified, so the test proves the refusal is selective rather
+	// than proving identification does nothing.
+	valid := referenceRelationship(t, src, dst, false)
+	nameRef := [][]string{{"configuration", "metadata", "name"}}
+	validMutated := [][]string{{"configuration", "metadata", "name"}}
+	ss := (*valid.Selectors)[0]
+	ss.Allow.From[0].RelationshipDefinitionSelectorsPatch.MutatedRef = &validMutated
+	ss.Allow.To[0].RelationshipDefinitionSelectorsPatch.MutatorRef = &nameRef
+	(*valid.Selectors)[0] = ss
+	valid.ID = uuid.Must(uuid.FromString("00000000-0000-0000-0000-0000000000f2"))
+	dst.Configuration["metadata"] = map[string]interface{}{"name": "alertsmanagement.azure.com"}
 
 	design := pattern.PatternFile{
 		SchemaVersion: "designs.meshery.io/v1beta1",
 		Name:          "aso-registered-definition",
 		Components:    []*component.ComponentDefinition{src, dst},
 	}
-	resp, err := testEngine(t).EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{rel})
+	resp, err := testEngine(t).EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{forbidden, valid})
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
-	if len(resp.Design.Relationships) != 0 {
-		t.Errorf("registered definition that writes the projection was identified into the design: %d relationships", len(resp.Design.Relationships))
+	if len(resp.Design.Relationships) != 1 {
+		t.Fatalf("got %d relationships, want exactly 1: the forbidden definition refused and the valid one identified", len(resp.Design.Relationships))
+	}
+	// Identification assigns the new relationship its own ID, so the identified
+	// one is told apart by its refs: it must carry the name path and never the
+	// projection.
+	identified := resp.Design.Relationships[0]
+	sawName, sawProjection := false, false
+	for _, sel := range *identified.Selectors {
+		sides := append(append([]relationship.SelectorItem{}, sel.Allow.From...), sel.Allow.To...)
+		for _, item := range sides {
+			if item.RelationshipDefinitionSelectorsPatch == nil || item.RelationshipDefinitionSelectorsPatch.MutatedRef == nil {
+				continue
+			}
+			for _, ref := range *item.RelationshipDefinitionSelectorsPatch.MutatedRef {
+				if isAPIGroupPath(ref) {
+					sawProjection = true
+				}
+				if len(ref) == 3 && ref[0] == "configuration" && ref[1] == "metadata" && ref[2] == "name" {
+					sawName = true
+				}
+			}
+		}
+	}
+	if sawProjection {
+		t.Error("the identified relationship carries the projection: the forbidden definition was identified")
+	}
+	if !sawName {
+		t.Error("the identified relationship does not carry the valid definition's name path: the positive control was not identified")
 	}
 }
 
