@@ -25,6 +25,6 @@ echo "HEAD=$(git rev-parse HEAD)"
 
 no-mistakes init --fork-url https://github.com/ajaycodesitbetter/meshery.git
 
-nohup setsid no-mistakes axi run --intent "Azure Batch: take the StorageAccount reference name from metadata.name (#21403)" > /content/nmrun.log 2>&1 &
+nohup setsid no-mistakes axi run --yes --intent "Azure Batch: take the StorageAccount reference name from metadata.name (#21403)" > /content/nmrun.log 2>&1 &
 echo "GATE_STARTED"
 echo "poll with: tail -40 /content/nmrun.log"
