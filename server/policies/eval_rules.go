@@ -414,19 +414,7 @@ func selectorItemKind(sel relationship.SelectorItem) string {
 // configurationForComponentAtPath gets the value at a path in a component,
 // handling the "configuration" prefix and alias resolution.
 func configurationForComponentAtPath(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile) interface{} {
-	if len(path) == 0 {
-		return nil
-	}
-	if path[0] == "configuration" {
-		config := getComponentConfiguration(comp, design)
-		return objectGetNested(config, popFirst(path), nil)
-	}
-	// For non-configuration paths, convert to map for nested access.
-	compMap, err := toGenericMap(comp)
-	if err != nil {
-		return nil
-	}
-	return objectGetNested(compMap, path, nil)
+	return componentValueAtPath(path, comp, design, nil)
 }
 
 // resolveComponentAlias checks if a component is an alias and returns the

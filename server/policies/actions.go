@@ -330,8 +330,15 @@ func applyComponentConfigPatches(design *pattern.PatternFile, actions []PolicyAc
 			comp.Configuration = applyConfigRemoves(comp.Configuration, orderCleanupActions(configRemoves))
 		}
 
-		if len(envelopePatches) > 0 || len(envelopeRemoves) > 0 {
-			if err := patchComponentEnvelope(comp, envelopePatches, orderCleanupActions(envelopeRemoves)); err != nil {
+		// Applied one at a time: a rejected envelope operation must not take a
+		// legitimate operation on the same component down with it.
+		for _, patch := range envelopePatches {
+			if err := patchComponentEnvelope(comp, []patching.Patch{patch}, nil); err != nil {
+				errs = append(errs, fmt.Errorf("patching envelope of component %s: %w", comp.ID, err))
+			}
+		}
+		for _, remove := range orderCleanupActions(envelopeRemoves) {
+			if err := patchComponentEnvelope(comp, nil, []PolicyAction{remove}); err != nil {
 				errs = append(errs, fmt.Errorf("patching envelope of component %s: %w", comp.ID, err))
 			}
 		}
@@ -349,11 +356,29 @@ func dropUnholdableEnvelopeUpdates(design *pattern.PatternFile, actions []Policy
 	kept := make([]PolicyAction, 0, len(actions))
 	var errs []error
 	for _, a := range actions {
-		if (a.Op == UpdateComponentOp || a.Op == UpdateComponentConfigurationOp) && !isConfigurationPath(a.UpdatePath) {
-			if err := checkEnvelopeHolds(design, a); err != nil {
-				errs = append(errs, err)
+		switch a.Op {
+		case UpdateComponentOp, UpdateComponentConfigurationOp, RemoveComponentConfigurationOp:
+		default:
+			kept = append(kept, a)
+			continue
+		}
+		if isConfigurationPath(a.UpdatePath) {
+			kept = append(kept, a)
+			continue
+		}
+		// Removals carry no value to read back, so the projection guard is the
+		// whole check for them; updates are additionally held to a read-back.
+		if a.Op == RemoveComponentConfigurationOp {
+			if err := guardProjectionWrite(a.UpdatePath); err != nil {
+				errs = append(errs, fmt.Errorf("component %s: %w", a.ID, err))
 				continue
 			}
+			kept = append(kept, a)
+			continue
+		}
+		if err := checkEnvelopeHolds(design, a); err != nil {
+			errs = append(errs, err)
+			continue
 		}
 		kept = append(kept, a)
 	}
@@ -361,6 +386,13 @@ func dropUnholdableEnvelopeUpdates(design *pattern.PatternFile, actions []Policy
 }
 
 func checkEnvelopeHolds(design *pattern.PatternFile, a PolicyAction) error {
+	// The projection reads back as its derived value, so a write at its path
+	// would agree with itself here and still not be stored. Reject it before any
+	// other check, including the missing-component early return, so a direct
+	// action cannot reach the projection because its component was not found.
+	if err := guardProjectionWrite(a.UpdatePath); err != nil {
+		return fmt.Errorf("component %s: %w", a.ID, err)
+	}
 	comp := componentDeclarationByID(design, a.ID)
 	if comp == nil {
 		return nil
@@ -381,6 +413,18 @@ func checkEnvelopeHolds(design *pattern.PatternFile, a PolicyAction) error {
 // the component, so update_component patches the component object at the raw
 // reference path.
 func patchComponentEnvelope(comp *component.ComponentDefinition, patches []patching.Patch, removes []PolicyAction) error {
+	// Last line of defence: nothing may write the read-only projection into the
+	// raw envelope, whether or not it came through the action boundary.
+	for _, p := range patches {
+		if err := guardProjectionWrite(p.Path); err != nil {
+			return err
+		}
+	}
+	for _, r := range removes {
+		if err := guardProjectionWrite(r.UpdatePath); err != nil {
+			return err
+		}
+	}
 	envelope, err := toGenericMap(comp)
 	if err != nil {
 		return fmt.Errorf("projecting component to JSON: %w", err)

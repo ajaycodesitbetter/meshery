@@ -594,13 +594,7 @@ func valueForComponentAtPath(path []string, comp *component.ComponentDefinition,
 	if len(path) == 0 {
 		return nil
 	}
-	if path[0] == "configuration" {
-		if parent, refPath := resolveComponentAlias(comp.ID.String(), design); parent != nil {
-			return objectGetNested(objectGetNested(maps.get(parent), refPath, nil), popFirst(path), nil)
-		}
-		return configurationForComponentAtPath(path, comp, design)
-	}
-	return objectGetNested(maps.get(comp), path, nil)
+	return componentValueAtPath(path, comp, design, maps)
 }
 
 // isValidBindingTyped checks if two components match via a binding selector's match field.
@@ -628,6 +622,15 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 		resolvedTo := resolveComponentPath(mutatedPaths[i], mutatedComp, maps)
 		val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
 		val2 := valueForComponentAtPath(resolvedTo, mutatedComp, design, maps)
+		// A projection that resolves to nothing is not a value the component
+		// holds, so it must not be treated as a match against a real value on the
+		// other side. Every other path keeps the existing nil semantics
+		// (meshery/meshery#26177).
+		if isAPIGroupPath(resolvedFrom) || isAPIGroupPath(resolvedTo) {
+			if (val1 == nil) != (val2 == nil) {
+				return false
+			}
+		}
 		if val1 != nil && val2 != nil && !deepEqual(val1, val2) {
 			return false
 		}
