@@ -79,6 +79,13 @@ func generateActionsToApplyOnDesign(design *pattern.PatternFile, policy Relation
 	allActions = append(allActions, cleanupDeletedRelationshipsActions(implicated)...)
 
 	for _, rel := range implicated {
+		// A relationship that patches the read-only api group projection keeps its
+		// place in the design so it can still be deleted and cleaned up, but it
+		// must never write: only its side effects are skipped
+		// (meshery/meshery#26177).
+		if relationshipWritesProjection(rel) != nil {
+			continue
+		}
 		allActions = append(allActions, policy.SideEffects(rel, design)...)
 	}
 

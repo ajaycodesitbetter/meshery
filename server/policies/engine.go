@@ -81,6 +81,14 @@ func (e *GoEngine) EvaluateDesign(
 	modelsInDesign := getModelsInDesign(&design)
 	relsInScope := filterRelationshipsInScope(registeredRelationships, modelsInDesign, &design)
 
+	// Refuse a registered definition that writes the read-only projection before
+	// identification runs, so such a relationship can never enter a design by
+	// being identified into it (meshery/meshery#26177).
+	relsInScope, projectionErrs := rejectRelationshipsWritingProjection(relsInScope)
+	for _, err := range projectionErrs {
+		e.log.Warnf("relationship definition rejected: %v", err)
+	}
+
 	e.log.Info("models in design: ", len(modelsInDesign), ", registered rels: ", len(registeredRelationships), ", rels in scope: ", len(relsInScope))
 
 	resultDesign, allActions, err := e.evaluate(ctx, &design, relsInScope)
@@ -106,6 +114,17 @@ func (e *GoEngine) EvaluateDesign(
 // evaluate runs the full evaluation pipeline on a design.
 func (e *GoEngine) evaluate(ctx context.Context, design *pattern.PatternFile, relsInScope []*relationship.RelationshipDefinition) (*pattern.PatternFile, []PolicyAction, error) {
 	var allActions []PolicyAction
+
+	// Relationships that write the read-only projection stay in the design: the
+	// delete pass and cleanupDeletedRelationshipsActions must still see them, or
+	// a relationship that names the projection could never be deleted or cleaned
+	// up. Only their patches are skipped, in generateActionsToApplyOnDesign
+	// (meshery/meshery#26177).
+	for _, rel := range design.Relationships {
+		if err := relationshipWritesProjection(rel); err != nil {
+			e.log.Warnf("relationship %s will not patch: %v", rel.ID, err)
+		}
+	}
 
 	// Phase 1: Validate existing relationships.
 	for _, policy := range e.policies {
